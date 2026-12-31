@@ -1,0 +1,104 @@
+<!doctype html><html lang="en"><meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+<meta name="apple-mobile-web-app-capable" content="yes"><meta name="apple-mobile-web-app-title" content="Days">
+<title>Days</title>
+<link href="https://fonts.googleapis.com/css2?family=Figtree:wght@300;500;800&display=swap" rel="stylesheet">
+<style>
+:root{--bg:#e2dfd9;--fg:#1c1c1c;--mid:#6e6b66;--soft:#c4c1bb;--or:#ff6a00}
+@media(prefers-color-scheme:dark){:root{--bg:#141414;--fg:#eceae5;--mid:#98958f;--soft:#343331}}
+*{box-sizing:border-box;margin:0}body{background:var(--bg);color:var(--fg);font:500 17px Figtree,system-ui,sans-serif}
+main{max-width:430px;margin:auto;padding:calc(36px + env(safe-area-inset-top)) 22px calc(48px + env(safe-area-inset-bottom))}
+button,input,textarea{font:inherit;color:inherit;background:none;border:0}button{cursor:pointer}:focus-visible{outline:2px solid var(--or)}
+.row{display:flex;justify-content:space-between;align-items:center;gap:12px}
+#num{font-size:clamp(130px,40vw,170px);font-weight:800;line-height:1;letter-spacing:-.05em}
+h2{font-size:28px;font-weight:800}#year{font-size:26px;font-weight:300;color:var(--mid)}#week{font-size:26px;color:var(--mid)}
+#cal{display:grid;grid-template-columns:repeat(7,1fr);gap:4px;margin:12px 0 36px;text-align:center}
+#cal b{font-size:11px;font-weight:500;color:var(--mid)}b.t{color:var(--or)!important}
+#cal button,#cal i{aspect-ratio:1;border-radius:50%;padding:0;color:transparent;animation:pop .4s both}
+#cal i{border:1px solid var(--soft)}#cal .none{background:var(--soft)}#cal .has{background:var(--fg)}#cal .today{background:var(--or)}#cal .sel{box-shadow:0 0 0 2px var(--bg),0 0 0 4px var(--or)}
+@keyframes pop{from{opacity:0;transform:scale(.4)}}@keyframes up{from{opacity:0;transform:translateY(14px)}}
+h3{font-size:22px;font-weight:800;margin:28px 0 8px}
+.habit{flex:1;text-align:left;padding:11px 0;display:flex;gap:14px;align-items:center}
+.habit::before{content:"";width:24px;height:24px;border-radius:50%;background:var(--soft);transition:.3s}.habit.on::before{background:var(--fg);transform:scale(1.15)}
+.entry{animation:up .4s both;padding:14px 0;border-top:1px solid var(--soft);overflow-wrap:anywhere;white-space:pre-wrap}
+.entry img{display:block;width:100%;border-radius:22px;margin-bottom:8px}.entry a{color:inherit}
+small,.del{color:var(--mid);font-size:14px}.add{display:grid;grid-template-columns:repeat(4,1fr);gap:8px;margin:8px 0}
+.add button,.pill{background:var(--fg);color:var(--bg);border-radius:40px;padding:12px}
+dialog{margin:auto;width:min(380px,92vw);background:var(--bg);color:var(--fg);border:1px solid var(--soft);border-radius:28px;padding:22px}
+dialog input,dialog textarea{width:100%;border-bottom:1px solid var(--mid);padding:8px 0;margin-top:14px}
+@media(prefers-reduced-motion:reduce){*{animation:none!important;transition:none!important}}
+</style>
+<main><div id="num"></div><div class="row"><h2 id="month"></h2><span id="week"></span></div>
+<div class="row"><span id="year"></span><span><button id="prev" aria-label="Previous month">← </button> <button id="next" aria-label="Next month"> →</button></span></div>
+<div id="cal"></div><div class="row"><h3>Habits</h3><button id="addh">Add</button></div><div id="habits"></div>
+<h3>Journal</h3><div class="add"><button data-k="note">Note</button><button data-k="photo">Photo</button><button data-k="selfie">Selfie</button><button data-k="link">Article</button></div>
+<div id="journal"></div><p class="row" style="margin-top:32px"><small id="msg" role="status"></small><button id="sync">Sync</button></p>
+<input type="file" id="photo" accept="image/*" hidden><input type="file" id="selfie" accept="image/*" capture="user" hidden></main>
+<dialog id="dlg"><form method="dialog" id="form"></form></dialog>
+<script>
+const $=id=>document.getElementById(id),uid=()=>Date.now()+'-'+Math.random().toString(36).slice(2,7);
+const key=d=>d.getFullYear()+'-'+String(d.getMonth()+1).padStart(2,'0')+'-'+String(d.getDate()).padStart(2,'0');
+let S={habits:{},entries:{}},sel=new Date(),view=new Date(),db,last=key(new Date());
+const msg=t=>$('msg').textContent=t;
+const idb=(k,v)=>new Promise((ok,no)=>{const t=db.transaction('s',v===undefined?'readonly':'readwrite'),s=t.objectStore('s'),r=v===undefined?s.get(k):s.put(v,k);t.oncomplete=()=>ok(r.result);t.onerror=()=>no(t.error)});
+function el(tag,cls,text){const e=document.createElement(tag);if(cls)e.className=cls;if(text)e.textContent=text;return e}
+const done=(h,d)=>!!h.days[d]?.[0],live=o=>Object.entries(o).filter(([,x])=>!x.gone).sort();
+const active=d=>live(S.habits).some(([,h])=>done(h,d))||live(S.entries).some(([,e])=>e.day==d);
+function render(){
+ const k=key(sel),today=key(new Date()),y=view.getFullYear(),m=view.getMonth();
+ $('num').textContent=sel.getDate();$('week').textContent=sel.toLocaleDateString('en',{weekday:'short'});
+ $('month').textContent=view.toLocaleDateString('en',{month:'long'}).toUpperCase();$('year').textContent=y;
+ const cells=[...'MTWTFSS'].map((c,i)=>el('b',i==(new Date().getDay()+6)%7?'t':'',c));
+ const lead=(new Date(y,m,1).getDay()+6)%7,len=new Date(y,m+1,0).getDate();
+ for(let i=0;i<Math.ceil((lead+len)/7)*7;i++){const n=i-lead+1;if(n<1||n>len){cells.push(el('i'));continue}
+  const d=new Date(y,m,n),id=key(d),b=el('button',(id==today?'today':active(id)?'has':'none')+(id==k&&id!=today?' sel':''));
+  b.style.animationDelay=i*8+'ms';b.setAttribute('aria-label',d.toDateString());b.disabled=id>today;b.onclick=()=>{sel=d;render()};cells.push(b)}
+ $('cal').replaceChildren(...cells);
+ $('habits').replaceChildren(...live(S.habits).map(([id,h])=>{const r=el('div','row'),b=el('button','habit'+(done(h,k)?' on':''),h.name),x=el('button','del','Delete');
+  b.setAttribute('aria-pressed',done(h,k));b.onclick=()=>{h.days[k]=[done(h,k)?0:1,Date.now()];save()};
+  x.onclick=()=>{if(confirm('Delete “'+h.name+'”?')){h.gone=1;save()}};r.append(b,x);return r}));
+ const list=live(S.entries).filter(([,e])=>e.day==k).reverse();
+ $('journal').replaceChildren(...(list.length?list.map(([id,e])=>{const box=el('div','entry');
+  if(e.img){const im=el('img');im.alt=e.text||'Journal photo';idb('img'+id).then(v=>v?im.src=v:im.alt='Photo not synced yet');box.append(im)}
+  if(e.url){const a=el('a','',e.url);a.href=e.url;a.target='_blank';a.rel='noopener';box.append(a,'\n')}
+  const x=el('button','del','Delete');x.onclick=()=>{if(confirm('Delete this entry?')){e.gone=1;save()}};
+  box.append(e.text||'','\n',el('small','',e.time+'  '),x);return box}):[el('small','','Nothing written for this day. Add a note, photo or article.')]));
+}
+async function save(){try{await idb('state',S)}catch(e){msg('Could not save on this device.')}render();clearTimeout(save.t);save.t=setTimeout(sync,1500)}
+function ask(title,fields){return new Promise(res=>{const f=$('form'),d=$('dlg');f.replaceChildren(el('h3','',title));
+ const ins=fields.map(([label,type])=>{const i=el(type=='area'?'textarea':'input');if(type!='area')i.type=type;else i.rows=4;i.placeholder=label;i.setAttribute('aria-label',label);f.append(i);return i});
+ const row=el('p','row'),no=el('button','','Cancel'),ok=el('button','pill','Save');no.type='button';no.onclick=()=>d.close();ok.value='ok';row.style.marginTop='18px';row.append(no,ok);f.append(row);
+ d.returnValue='';d.onclose=()=>res(d.returnValue=='ok'?ins.map(i=>i.value.trim()):null);d.showModal()})}
+function entry(x,id){S.entries[id||uid()]={day:key(sel),time:new Date().toLocaleTimeString('en',{hour:'2-digit',minute:'2-digit'}),...x};save()}
+document.querySelector('.add').onclick=async ev=>{const k=ev.target.dataset.k;if(k=='photo'||k=='selfie')return $(k).click();
+ if(k=='note'){const v=await ask('New note',[['Write something','area']]);if(v?.[0])entry({text:v[0]})}
+ if(k=='link'){const v=await ask('Save an article',[['https://…','url'],['Why it matters','area']]);if(v&&/^https?:\/\//i.test(v[0]))entry({url:v[0],text:v[1]})}};
+$('photo').onchange=$('selfie').onchange=async ev=>{const file=ev.target.files[0];ev.target.value='';if(!file)return;
+ try{const bm=await createImageBitmap(file),s=Math.min(1,1280/Math.max(bm.width,bm.height)),c=el('canvas');c.width=bm.width*s;c.height=bm.height*s;c.getContext('2d').drawImage(bm,0,0,c.width,c.height);
+  const cap=await ask('Caption',[['Optional','text']]),id=uid();await idb('img'+id,c.toDataURL('image/jpeg',.8));entry({img:1,text:cap?.[0]||''},id)}catch(e){msg('Could not read that image.')}};
+$('addh').onclick=async()=>{const v=await ask('New habit',[['Name','text']]);if(v?.[0]){S.habits[uid()]={name:v[0],days:{}};save()}};
+$('prev').onclick=()=>{view=new Date(view.getFullYear(),view.getMonth()-1,1);render()};$('next').onclick=()=>{view=new Date(view.getFullYear(),view.getMonth()+1,1);render()};
+function merge(r){for(const [id,h] of Object.entries(r.habits)){const l=S.habits[id];if(!l){S.habits[id]=h;continue}if(h.gone)l.gone=1;for(const [d,v] of Object.entries(h.days))if(!l.days[d]||v[1]>l.days[d][1])l.days[d]=v}
+ for(const [id,e] of Object.entries(r.entries)){const l=S.entries[id];if(!l)S.entries[id]=e;else{if(e.gone)l.gone=1;if(e.up)l.up=1}}}
+async function gh(cfg,path,body,raw){const r=await fetch('https://api.github.com/repos/'+cfg.repo+path,{method:body?'PUT':'GET',cache:'no-store',headers:{Authorization:'Bearer '+cfg.token,Accept:raw?'application/vnd.github.raw+json':'application/vnd.github+json'},body:body&&JSON.stringify(body)});
+ if(r.status==404&&!body)return null;if(!r.ok)throw Error(r.status);return raw?r.text():r.json()}
+const b64=t=>{let s='';new TextEncoder().encode(t).forEach(c=>s+=String.fromCharCode(c));return btoa(s)};
+let busy;
+async function sync(){const cfg=await idb('cfg');if(!cfg||busy)return;busy=1;msg('Syncing…');
+ try{const repo=await gh(cfg,'');if(!repo)throw Error(404);if(!repo.private)throw Error('public');
+  const meta=await gh(cfg,'/contents/data.json');if(meta)merge(JSON.parse(await gh(cfg,'/contents/data.json',null,true)));
+  for(const [id,e] of live(S.entries).filter(([,e])=>e.img)){const local=await idb('img'+id),path='/contents/img/'+id+'.txt';
+   if(local&&!e.up){if(!await gh(cfg,path))await gh(cfg,path,{message:'photo',content:btoa(local)});e.up=1}
+   else if(!local){const t=await gh(cfg,path,null,true);if(t)await idb('img'+id,t)}}
+  await gh(cfg,'/contents/data.json',{message:'sync',content:b64(JSON.stringify(S)),sha:meta?.sha});
+  await idb('state',S);render();msg('Synced')}
+ catch(e){msg(e.message=='public'?'Sync stopped: the data repository must be private.':'Not synced ('+e.message+'). Saved on this device.')}busy=0}
+$('sync').onclick=async()=>{if(await idb('cfg')&&!confirm('Change sync settings? Cancel just syncs now.'))return sync();
+ const v=await ask('Private sync',[['username/private-data-repo','text'],['Fine-grained token','password']]);if(v?.[0]&&v[1]){await idb('cfg',{repo:v[0],token:v[1]});sync()}};
+document.onvisibilitychange=()=>{if(!document.hidden){if(last!=key(new Date())){last=key(new Date());sel=new Date();view=new Date()}render();sync()}};
+const open=indexedDB.open('days',1);open.onupgradeneeded=()=>open.result.createObjectStore('s');
+open.onsuccess=async()=>{db=open.result;S=await idb('state')||S;
+ if(!Object.keys(S.habits).length)try{S.habits=JSON.parse(localStorage.getItem('habits')||'{}')}catch(e){}
+ render();sync()};
+open.onerror=()=>msg('This browser is blocking storage, so nothing can be saved.');
+</script></html>
